@@ -303,32 +303,55 @@ if(e.k==='new'){h+=`<div class="kind">FRASE NUEVA</div><h2 class="q">Escucha y r
 if(e.k==='listen'){h+=`<div class="kind">ESCUCHA</div><h2 class="q">¿Qué significa?</h2><button class="spk big" data-say="${esc(p.ar)}" aria-label="Escuchar">${I.spk}</button><div class="row" style="margin:-10px 0 18px"><button class="spk small" data-say="${esc(p.ar)}" data-slow="1" aria-label="Escuchar despacio">${I.turtle}</button></div><div class="opts">${e.o.map((o,i)=>`<button class="opt" data-i="${i}">${esc(o.es)}</button>`).join('')}</div>`}
 if(e.k==='pick'){h+=`<div class="kind">¿CÓMO SE DICE?</div><h2 class="q">${esc(p.es)}</h2><div class="opts">${e.o.map((o,i)=>`<button class="opt" data-i="${i}"><span class="spk small" aria-hidden="true">${I.spk}</span>${esc(o.tr)}</button>`).join('')}</div><p class="tip">Toca una opción para oírla y elegirla.</p>`}
 if(e.k==='dialog'){h+=`<div class="kind">SITUACIÓN REAL</div><h2 class="q">Te dicen esto. ¿Qué contestas?</h2><div class="avatar">${I.person}<div class="bubble"><button class="spk small" data-say="${esc(e.q.ar)}" aria-label="Escuchar">${I.spk}</button><span>${esc(e.q.tr)}</span></div></div><div class="opts">${e.o.map((o,i)=>`<button class="opt" data-i="${i}"><span class="spk small" aria-hidden="true">${I.spk}</span>${esc(o.tr)}</button>`).join('')}</div>`}
-if(e.k==='speak'){h+=`<div class="kind">HABLA</div><h2 class="q">Dilo en voz alta</h2>${sayCard()}${SR&&!srBroken?`<button class="mic" id="mic" aria-label="Pulsa y habla">${I.mic}</button><div class="heard" id="heard">Pulsa el micrófono y habla</div><button class="btn sec" id="skip" style="margin-top:14px">Ahora no puedo hablar</button>`:`<p class="heard">Escúchala, repítela en voz alta y compárate.</p><div class="opts"><button class="btn" id="selfok">Me salió bien</button><button class="btn sec" id="selfbad">Me costó</button></div>`}`}
+if(e.k==='speak'){h+=`<div class="kind">HABLA</div><h2 class="q">Dilo en voz alta</h2>${sayCard()}${SR&&!srBroken?`<button class="mic" id="mic" aria-label="Pulsa y habla">${I.mic}</button><div class="heard" id="heard">Pulsa el micrófono, habla y vuelve a pulsar al terminar</div><button class="btn sec" id="skip" style="margin-top:14px">Ahora no puedo hablar</button>`:`<p class="heard">Escúchala, repítela en voz alta y compárate.</p><div class="opts"><button class="btn" id="selfok">Me salió bien</button><button class="btn sec" id="selfbad">Me costó</button></div>`}`}
 h+=`</div><div class="foot" id="foot"><div class="in" id="footin"></div></div></div>`;
 app.innerHTML=h;
 const foot=document.getElementById('footin');
 app.querySelectorAll('[data-say]').forEach(b=>b.onclick=()=>speak(b.dataset.say,b.dataset.slow));
-document.getElementById('quit').onclick=()=>{synth&&synth.cancel();home()};
+document.getElementById('quit').onclick=()=>{synth&&synth.cancel();if(rec){try{rec.abort()}catch(x){}rec=null}home()};
 if(e.k==='new'){foot.innerHTML='<button class="btn" id="go">¡Entendido!</button>';speak(p.ar);document.getElementById('go').onclick=()=>{L.xp+=2;next()}}
 else if(e.k==='speak'){foot.innerHTML='';speak(p.ar);
 const mic=document.getElementById('mic');
-if(mic){document.getElementById('skip').onclick=()=>next();mic.onclick=()=>listenMic(e,mic)}
+if(mic){document.getElementById('skip').onclick=()=>{if(rec){try{rec.abort()}catch(x){}rec=null}next()};mic.onclick=()=>listenMic(e,mic)}
 else{document.getElementById('selfok').onclick=()=>answer(true,e);document.getElementById('selfbad').onclick=()=>answer(false,e)}}
 else{foot.innerHTML='';if(e.k==='listen')speak(p.ar);if(e.k==='dialog')speak(e.q.ar);
 app.querySelectorAll('.opt').forEach(b=>b.onclick=()=>{if(L.locked)return;const o=e.o[+b.dataset.i];if(e.k!=='listen')speak(o.ar);const ok=o===p;
 L.locked=true;b.classList.add(ok?'ok':'bad');if(!ok)app.querySelectorAll('.opt').forEach(x=>{if(e.o[+x.dataset.i]===p)x.classList.add('ok')});answer(ok,e)})}
-L.locked=false}
-function listenMic(e,mic){const heard=document.getElementById('heard');synth&&synth.cancel();
+L.locked=false;L.answered=false}
+/* Micrófono: pulsar para empezar y pulsar otra vez para terminar. Se guardan los resultados parciales
+   (en iPhone a menudo nunca llega un resultado "final") y se evalúan al terminar. */
+const LANGS=['ar-AE','ar-SA','ar-QA','ar-EG','ar'];
+const MICERR={
+'audio-capture':'El micrófono está ocupado o no hay ninguno. Cierra otras apps que lo usen y espera a que termine el audio antes de hablar.',
+'network':'El reconocimiento de voz necesita internet. Revisa la conexión.',
+'not-allowed':'Safari no tiene permiso. En el iPhone: Ajustes › Apps › Safari › Micrófono › Permitir, y activa Ajustes › General › Teclado › Dictado.',
+'service-not-allowed':'El dictado está desactivado. En el iPhone: Ajustes › General › Teclado › Activar Dictado, y añade Árabe en Ajustes › General › Teclado › Teclados.',
+'language-not-supported':'Tu dispositivo no reconoce ese acento de árabe. Pruebo con otro automáticamente.'};
+let rec=null,micFails=0;
+function selfRate(e){const h=document.getElementById('heard');if(!h)return;
+h.insertAdjacentHTML('afterend',`<div class="opts" id="selfbox" style="margin-top:10px"><button class="btn" id="selfok">Me salió bien</button><button class="btn sec" id="selfbad">Me costó</button></div>`);
+document.getElementById('selfok').onclick=()=>{rec&&rec.abort();answer(true,e)};document.getElementById('selfbad').onclick=()=>{rec&&rec.abort();answer(false,e)}}
+function listenMic(e,mic){const heard=document.getElementById('heard');
+if(rec){try{rec.stop()}catch(err){}return}            // segundo toque: terminar y evaluar
+synth&&synth.cancel();
 let r;try{r=new SR()}catch(err){srBroken=true;return lesson()}
-r.lang=S.set.rec;r.interimResults=false;r.maxAlternatives=5;let got=false;
-mic.classList.add('on');heard.textContent='Te escucho…';
-r.onresult=ev=>{got=true;const alts=[...ev.results[0]].map(a=>a.transcript);const best=Math.max(...alts.map(a=>sim(a,e.p.ar)));
-heard.innerHTML=`Has dicho: <span class="ar" style="font-size:22px">${esc(alts[0])}</span>`;answer(best>=.62,e,best)};
-r.onerror=ev=>{mic.classList.remove('on');if(ev.error==='not-allowed'||ev.error==='service-not-allowed'){srBroken=true;lesson();return}heard.textContent=ev.error==='no-speech'?'No te he oído. Prueba otra vez.':'No he podido escucharte. Prueba otra vez.'};
-r.onend=()=>{mic.classList.remove('on');if(!got&&heard.textContent==='Te escucho…')heard.textContent='No te he oído. Prueba otra vez.'};
-try{r.start()}catch(err){srBroken=true;lesson()}}
+rec=r;r.lang=S.set.rec;r.interimResults=true;r.continuous=true;r.maxAlternatives=5;
+let alts=[],done=false,err='',silence=null;
+const arm=()=>{clearTimeout(silence);silence=setTimeout(()=>{try{r.stop()}catch(x){}},alts.length?1600:7000)};
+mic.classList.add('on');heard.textContent='Te escucho… habla y pulsa otra vez al terminar';arm();
+r.onresult=ev=>{alts=[];for(let i=0;i<ev.results.length;i++){const res=ev.results[i];for(let j=0;j<res.length;j++){const t=[...ev.results].slice(0,i).map(x=>x[0].transcript).join(' ')+' '+res[j].transcript;alts.push(t.trim())}}
+heard.innerHTML=`<span class="ar" style="font-size:22px">${esc(alts[alts.length-1]||'')}</span>`;arm()};
+r.onerror=ev=>{err=ev.error};
+r.onend=()=>{clearTimeout(silence);mic.classList.remove('on');rec=null;if(done||L.answered)return;done=true;
+if(alts.length){micFails=0;const best=Math.max(...alts.map(a=>sim(a,e.p.ar)));
+heard.innerHTML=`Has dicho: <span class="ar" style="font-size:22px">${esc(alts[alts.length-1])}</span>`;answer(best>=.55,e,best);return}
+if(err==='language-not-supported'){const i=LANGS.indexOf(S.set.rec);S.set.rec=LANGS[(i+1)%LANGS.length];save()}
+if(err==='not-allowed'||err==='service-not-allowed'){heard.textContent=MICERR[err];if(!document.getElementById('selfbox'))selfRate(e);return}
+micFails++;heard.textContent=(MICERR[err]||'No te he oído. Acerca el móvil, habla un poco más alto y pulsa otra vez.')+(err&&!MICERR[err]?' ('+err+')':'');
+if(micFails>=2&&!document.getElementById('selfbox'))selfRate(e)};
+try{r.start()}catch(x){rec=null;mic.classList.remove('on');heard.textContent='No he podido abrir el micrófono. Prueba otra vez.';selfRate(e)}}
 const PRAISE=['¡Muy bien!','¡Mumtāz! (excelente)','¡Zēn!','¡Perfecto!','¡Eso es!'];
-function answer(ok,e,score){L.tries++;const foot=document.getElementById('foot'),fi=document.getElementById('footin');
+function answer(ok,e,score){if(L.answered)return;L.answered=true;if(rec){try{rec.abort()}catch(x){}}L.tries++;const foot=document.getElementById('foot'),fi=document.getElementById('footin');
 if(ok){L.ok++;L.combo++;L.max=Math.max(L.max,L.combo);let g=10+(L.combo>=3?5:0);L.xp+=g;if(S.weak[e.p.k]){S.weak[e.p.k]--;if(S.weak[e.p.k]<=0)delete S.weak[e.p.k]}
 foot.className='foot ok';fi.innerHTML=`<div class="fb">${PRAISE[Math.floor(Math.random()*PRAISE.length)]} +${g}</div><div class="fbd">${esc(e.p.tr)} = ${esc(e.p.es)}</div><button class="btn" id="go">Continuar</button>`}
 else{L.combo=0;S.weak[e.p.k]=(S.weak[e.p.k]||0)+1;if(!L.requeued.has(L.i)){L.requeued.add(L.ex.length);L.ex.push({...e,o:e.o&&shuf(e.o)})}
